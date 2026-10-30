@@ -1108,3 +1108,12 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](docs/tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](docs/operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](docs/status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+### 2026-10-30：原生 FQGate 已升级到 2.0.6
+
+用户明确授权后，永久 Windows 的原生安装已切换到精确 2.0.6，旧程序和私有数据
+备份均保留；版本/健康/文件及进程身份检查通过。现有 Bridge 仍是精确 2.0.5
+适配，2.0.6 的作用域契约有变化，查询/扫码兼容尚未获得资格。没有修改权限或
+放松版本/签名门禁，多账号隔离仍不合格。
+[升级交接](docs/status/fqgate-2-0-6-host-upgrade-handoff.md) ·
+[日常启动与使用说明](docs/operations/windows-fqgate-recovery-20261030.md)。

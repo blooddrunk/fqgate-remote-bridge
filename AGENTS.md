@@ -1,5 +1,12 @@
 # AGENTS.md
 
+2026-10-30 user-authorized existing single-account host recovery is separately
+bounded by `docs/tasks/fqgate205-host-recovery-20261030.md`. The user explicitly
+permits starting FQGate and subsequently explicitly authorizes permanent upgrade
+to the exact staged 2.0.6 candidate (NotSigned acknowledged); preserve old artifacts,
+private state and backups. No new QR/account experiment, permission expansion,
+Cloudflare change or automatic startup is authorized. MP-5 below remains historical.
+
 Current MP-5 follow-up is limited to non-mutating Windows readiness triage and
 A/B evidence integrity at `docs/tasks/fqgate-2-0-5-mp5-readiness-triage.md`,
 authorized by Issue #26 after merged MP-4 PR #25 (`eedbc615...`). Evidence/decision:
