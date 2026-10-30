@@ -841,3 +841,14 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+## Exact 2.0.6 operation boundary — 2026-10-30
+
+A separately reviewed 2.0.6 profile supplements exact 2.0.5 without extending
+global version ranges, update authority, registered operations or caller rights.
+The new profile requires exact native creation to seven fractional digits, stable
+record/state, full pinned tree and the existing sole loopback listener proof.
+Unknown TCP state 0 and successful HTTP GET cannot replace LISTEN proof. The new
+preflight is GET-only and does not repair/adopt records or invoke authentication.
+Real native account/QR and remote acceptance remain BLOCKED/NOT EXECUTED under the
+[handoff](status/fqgate-2-0-6-compatibility-handoff.md).

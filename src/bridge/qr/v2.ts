@@ -3,9 +3,10 @@ import { BridgeError, ERROR_CODES, type BridgeErrorCode } from "../../shared/err
 import type { SessionState } from "../../fqgate/health/types.js";
 import { fingerprintJson } from "../../fqgate/openapi/catalog.js";
 import { operationContractFingerprint } from "../../fqgate/market/contract.js";
-import { QR_CENSUS_CONTRACTS, V2_QR_FINGERPRINT } from "../../fqgate/diagnostics/qr-contract.js";
+import { QR_CENSUS_CONTRACTS } from "../../fqgate/diagnostics/qr-contract.js";
 export { V2_QR_FINGERPRINT } from "../../fqgate/diagnostics/qr-contract.js";
 import type { HttpTransport } from "../../fqgate/release/http.js";
+import { v2OperationProfile, type V2OperationVersion } from "../../fqgate/v2/operation-profile.js";
 import {
   decodeBeginData,
   decodePollData,
@@ -29,14 +30,12 @@ export interface QrV2Observation {
   };
 }
 interface Binding {
+  readonly version: V2OperationVersion;
   readonly observation: QrV2Observation;
   readonly expires: number;
 }
 function fail(code: BridgeErrorCode = ERROR_CODES.UPSTREAM_RESPONSE_INVALID): never {
-  throw new BridgeError(
-    code,
-    "Exact FQGate 2.0.5 QR prerequisites or response could not be verified",
-  );
+  throw new BridgeError(code, "Exact FQGate v2 QR prerequisites or response could not be verified");
 }
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail();
@@ -59,7 +58,8 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
   constructor(
     private readonly options: {
       readonly http: HttpTransport;
-      readonly identity: () => Promise<string>;
+      readonly identity: (version: V2OperationVersion) => Promise<string>;
+      readonly version?: () => Promise<V2OperationVersion>;
       readonly instanceNumber?: number;
       readonly nowMs?: () => number;
     },
@@ -73,21 +73,24 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
   }
   /** Read-only private readiness observation; never serialize source/account bindings. */
   async inspect(): Promise<QrV2Observation> {
-    const process = await this.options.identity();
+    const profile = await this.profile();
+    const process = await this.options.identity(profile.version);
     if (!/^[a-f0-9]{64}$/.test(process)) fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
     const read = this.reader();
-    const source = await this.snapshot(read);
-    if (process !== (await this.options.identity())) fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
+    const source = await this.snapshot(read, profile);
+    if (process !== (await this.options.identity(profile.version)))
+      fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
     return { process, source };
   }
   async begin(): Promise<QrBeginUpstreamResult> {
     return this.exclusive(async () => {
       // A failed replacement never resurrects the previous private flow.
       this.binding = undefined;
-      const process = await this.options.identity(),
+      const profile = await this.profile();
+      const process = await this.options.identity(profile.version),
         read = this.reader();
       if (!/^[a-f0-9]{64}$/.test(process)) fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
-      const source = await this.snapshot(read);
+      const source = await this.snapshot(read, profile);
       const data = await read(
         `/v2/source-instances/${encodeURIComponent(source.id)}/authentication`,
         { action: "app_qr_begin" },
@@ -97,17 +100,22 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
       // v1 intentionally keeps its legacy decoder. v2 requires canonical base64 bytes.
       if (Buffer.from(result.imageBase64, "base64").toString("base64") !== result.imageBase64)
         fail();
-      const after = await this.snapshot(read);
+      const after = await this.snapshot(read, profile);
       if (
         after.worker !== source.worker ||
         after.account !== source.account ||
         after.peers !== source.peers
       )
         fail(ERROR_CODES.QR_FLOW_REPLACED);
-      if (process !== (await this.options.identity())) fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
+      if (process !== (await this.options.identity(profile.version)))
+        fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
       this.binding = {
         flowId: result.flowId,
-        value: { observation: { process, source }, expires: this.now() + QR_FLOW_TTL_MS },
+        value: {
+          version: profile.version,
+          observation: { process, source },
+          expires: this.now() + QR_FLOW_TTL_MS,
+        },
       };
       return result;
     });
@@ -122,11 +130,13 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
         fail(ERROR_CODES.QR_FLOW_EXPIRED);
       }
       try {
+        const profile = await this.profile();
+        if (profile.version !== binding.value.version) fail(ERROR_CODES.QR_FLOW_REPLACED);
         const { process, source } = binding.value.observation;
-        if (process !== (await this.options.identity()))
+        if (process !== (await this.options.identity(profile.version)))
           fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
         const read = this.reader(),
-          before = await this.snapshot(read);
+          before = await this.snapshot(read, profile);
         if (
           before.worker !== source.worker ||
           before.account !== source.account ||
@@ -149,7 +159,7 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
         if (data.login_method !== undefined && !text(data.login_method, 64)) fail();
         if (data.connected === true && data.status !== undefined) fail();
         const result = decodePollData(data),
-          after = await this.snapshot(read);
+          after = await this.snapshot(read, profile);
         if (
           after.worker !== source.worker ||
           after.peers !== source.peers ||
@@ -161,7 +171,7 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
           fail(ERROR_CODES.QR_FLOW_REPLACED);
         if (result.connected && (!after.connected || after.session !== "connected")) fail();
         if (this.now() >= binding.value.expires) fail(ERROR_CODES.QR_FLOW_EXPIRED);
-        if (process !== (await this.options.identity()))
+        if (process !== (await this.options.identity(profile.version)))
           fail(ERROR_CODES.PROCESS_IDENTITY_MISMATCH);
         if (result.connected) this.binding = undefined;
         // Native login_method is private. UI receives only Bridge-owned completion state.
@@ -218,7 +228,7 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
       }
       if (command) {
         if (value.code !== 0 || response.status !== 200 || value.ok === false) {
-          // Embedded 2.0.5 UI establishes the terminal-code SET, not individual code semantics.
+          // Each pinned UI establishes the terminal-code SET, not individual code semantics.
           // Distinguish only exact terminal messages also present in the pinned native image.
           if (command.action === "app_qr_poll" && [1003, 3014].includes(value.code as number)) {
             if (value.message === "交互登录流程已过期，请重新开始")
@@ -243,11 +253,17 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
       return value;
     };
   }
-  private async snapshot(read: ReturnType<FqgateV2QrAdapter["reader"]>) {
+  private async profile() {
+    return v2OperationProfile((await this.options.version?.()) ?? "2.0.5");
+  }
+  private async snapshot(
+    read: ReturnType<FqgateV2QrAdapter["reader"]>,
+    profile: ReturnType<typeof v2OperationProfile>,
+  ) {
     const version = await read("/v2/system/version"),
       health = await read("/v2/system/health");
     if (
-      version.version !== "2.0.5" ||
+      version.version !== profile.version ||
       version.product !== "FQGate" ||
       version.api_version !== "2.0" ||
       version.platform !== "windows" ||
@@ -256,7 +272,7 @@ export class FqgateV2QrAdapter implements QrAdapterPort {
       fail(ERROR_CODES.FQGATE_INCOMPATIBLE);
     if (health.status !== "ready") fail(ERROR_CODES.FQGATE_UNHEALTHY);
     const doc = await read("/openapi.json");
-    if (operationContractFingerprint(doc, QR_CENSUS_CONTRACTS) !== V2_QR_FINGERPRINT)
+    if (operationContractFingerprint(doc, QR_CENSUS_CONTRACTS) !== profile.qrFingerprint)
       fail(ERROR_CODES.OPENAPI_CONTRACT_MISSING);
     const inventory = await read("/v2/source-instances");
     if (!Array.isArray(inventory.instances) || inventory.instances.length > 16) fail();

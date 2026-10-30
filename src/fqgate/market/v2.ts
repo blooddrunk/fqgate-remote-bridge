@@ -2,6 +2,7 @@ import { BridgeError, ERROR_CODES } from "../../shared/errors.js";
 import { fingerprintJson, parseOpenApiDocument } from "../openapi/catalog.js";
 import { type HttpTransport } from "../release/http.js";
 import { operationContractFingerprint } from "./contract.js";
+import { v2OperationProfile, type V2OperationVersion } from "../v2/operation-profile.js";
 import {
   parseInstrumentLookupRequest,
   type InstrumentLookupPort,
@@ -45,14 +46,16 @@ export class FqgateV2InstrumentLookup implements InstrumentLookupPort {
     private readonly options: {
       readonly http: HttpTransport;
       /** Proves full pinned payload, recorded process and sole IPv4 listener; returns PID/creation binding. */
-      readonly identity: () => Promise<string>;
+      readonly identity: (version: V2OperationVersion) => Promise<string>;
+      readonly version?: () => Promise<V2OperationVersion>;
       readonly nowMs?: () => number;
     },
   ) {}
 
   async lookup(input: unknown): Promise<InstrumentLookupResponse> {
     const request = parseInstrumentLookupRequest(input);
-    const identity = await this.options.identity();
+    const profile = v2OperationProfile((await this.options.version?.()) ?? V2_LOOKUP_VERSION);
+    const identity = await this.options.identity(profile.version);
     if (!/^[a-f0-9]{64}$/.test(identity)) fail("PROCESS_IDENTITY_MISMATCH");
     const now = this.options.nowMs ?? Date.now;
     const deadline = now() + 5_000;
@@ -102,7 +105,7 @@ export class FqgateV2InstrumentLookup implements InstrumentLookupPort {
     const version = async () => {
       const v = await read("/v2/system/version");
       if (
-        v.version !== V2_LOOKUP_VERSION ||
+        v.version !== profile.version ||
         v.product !== "FQGate" ||
         v.api_version !== "2.0" ||
         v.platform !== "windows" ||
@@ -116,7 +119,7 @@ export class FqgateV2InstrumentLookup implements InstrumentLookupPort {
       const doc = await read("/openapi.json", undefined, 4 * 1024 * 1024);
       try {
         parseOpenApiDocument(doc);
-        if (operationContractFingerprint(doc, V2_LOOKUP_CONTRACTS) !== V2_LOOKUP_FINGERPRINT)
+        if (operationContractFingerprint(doc, V2_LOOKUP_CONTRACTS) !== profile.lookupFingerprint)
           fail("OPENAPI_CONTRACT_MISSING");
       } catch {
         fail("OPENAPI_CONTRACT_MISSING");
@@ -219,7 +222,8 @@ export class FqgateV2InstrumentLookup implements InstrumentLookupPort {
     await version();
     await contract();
     if (now() >= deadline) fail("UPSTREAM_UNAVAILABLE");
-    if ((await this.options.identity()) !== identity) fail("PROCESS_IDENTITY_MISMATCH");
+    if ((await this.options.identity(profile.version)) !== identity)
+      fail("PROCESS_IDENTITY_MISMATCH");
     return { items };
   }
 }

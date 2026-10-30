@@ -7,6 +7,8 @@ import { FqgateQrAdapter } from "./qr/adapter.js";
 import { FqgateV2QrAdapter } from "./qr/v2.js";
 import { verifyV2QrIdentity } from "./qr/v2-identity.js";
 import { createFqgateLayout } from "../fqgate/install/layout.js";
+import { readFqgateState } from "../fqgate/install/state.js";
+import { v2OperationProfile } from "../fqgate/v2/operation-profile.js";
 import { ChildProcessRunner } from "../fqgate/process/runner.js";
 import { QrFlowRegistry } from "./qr/registry.js";
 import {
@@ -68,8 +70,16 @@ async function createRuntimeHandler(): Promise<BridgeHttpHandler> {
       }),
       qrV2Adapter: new FqgateV2QrAdapter({
         http,
-        identity: () =>
-          verifyV2QrIdentity(createFqgateLayout(config.installDirectory), new ChildProcessRunner()),
+        version: async () =>
+          v2OperationProfile(
+            (await readFqgateState(createFqgateLayout(config.installDirectory))).active?.version,
+          ).version,
+        identity: (version) =>
+          verifyV2QrIdentity(
+            createFqgateLayout(config.installDirectory),
+            new ChildProcessRunner(),
+            version,
+          ),
         ...(config.qrV2 === undefined ? {} : { instanceNumber: config.qrV2.instanceNumber }),
       }),
       qrRegistry: new QrFlowRegistry(),

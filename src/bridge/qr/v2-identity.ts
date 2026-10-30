@@ -5,16 +5,18 @@ import { fingerprintJson } from "../../fqgate/openapi/catalog.js";
 import type { FqgateLayout } from "../../fqgate/install/layout.js";
 import type { ProcessRunner } from "../../fqgate/process/types.js";
 import { verifyV2LookupIdentity } from "../../fqgate/market/v2-identity.js";
-import { V2_LOOKUP_TREE_HASH } from "../../fqgate/market/v2.js";
+import { v2OperationProfile, type V2OperationVersion } from "../../fqgate/v2/operation-profile.js";
 const normalize = (p: string) => resolve(p).replaceAll("/", "\\").toLowerCase();
 const quote = (p: string) => `'${p.replaceAll("'", "''")}'`;
 /** Additional QR identity gate: recorded creation plus native WebView profile separation. Read-only. */
 export async function verifyV2QrIdentity(
   layout: FqgateLayout,
   runner: ProcessRunner,
+  version: V2OperationVersion = "2.0.5",
 ): Promise<string> {
   try {
-    const baseline = await verifyV2LookupIdentity(layout, runner);
+    const profile = v2OperationProfile(version);
+    const baseline = await verifyV2LookupIdentity(layout, runner, version);
     const stat = await lstat(layout.processFile);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw Error();
     const before = await readFile(layout.processFile),
@@ -60,7 +62,7 @@ export async function verifyV2QrIdentity(
       pid: native.pid,
       path: normalize(native.path),
       created: native.created,
-      tree: V2_LOOKUP_TREE_HASH,
+      tree: profile.treeSha256,
     });
     if (identity !== baseline || !before.equals(await readFile(layout.processFile))) throw Error();
     return identity;

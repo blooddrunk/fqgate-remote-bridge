@@ -1,10 +1,7 @@
+import { v2OperationProfile, type V2OperationVersion } from "../src/fqgate/v2/operation-profile.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as contract from "../src/fqgate/market/contract.js";
-import {
-  FqgateV2InstrumentLookup,
-  V2_LOOKUP_FINGERPRINT,
-  V2_LOOKUP_CONTRACTS,
-} from "../src/fqgate/market/v2.js";
+import { FqgateV2InstrumentLookup, V2_LOOKUP_CONTRACTS } from "../src/fqgate/market/v2.js";
 import { FqgateInstrumentLookup } from "../src/fqgate/market/lookup.js";
 import type { HttpRequestOptions } from "../src/fqgate/release/http.js";
 
@@ -34,12 +31,12 @@ const result = () => ({
     ],
   },
 });
-function fixture() {
+function createFixture(profileVersion: V2OperationVersion) {
   let inventories = 0;
   const f = {
     version: {
       product: "FQGate",
-      version: "2.0.5",
+      version: profileVersion as string,
       api_version: "2.0",
       platform: "windows",
       architecture: "x86_64",
@@ -57,7 +54,9 @@ function fixture() {
     time: 0,
     error: false,
   };
-  vi.spyOn(contract, "operationContractFingerprint").mockReturnValue(V2_LOOKUP_FINGERPRINT);
+  vi.spyOn(contract, "operationContractFingerprint").mockReturnValue(
+    v2OperationProfile(profileVersion).lookupFingerprint,
+  );
   const identity = vi.fn(async () => "a".repeat(64));
   const request = vi.fn(async (url: string, options: HttpRequestOptions) => {
     expect(options.method).toBe("GET");
@@ -92,12 +91,14 @@ function fixture() {
   const adapter = new FqgateV2InstrumentLookup({
     http: { request },
     identity,
+    version: async () => profileVersion,
     nowMs: () => f.time,
   });
   return { f, request, adapter, identity };
 }
 afterEach(() => vi.restoreAllMocks());
-describe("exact 2.0.5 read-only lookup", () => {
+describe.each(["2.0.5", "2.0.6"] as const)("exact %s read-only lookup", (profileVersion) => {
+  const fixture = () => createFixture(profileVersion);
   it("normalizes only exact security identities and exposes no source/account fields", async () => {
     const f = fixture();
     await expect(f.adapter.lookup({ code: "600000" })).resolves.toEqual({
@@ -116,14 +117,17 @@ describe("exact 2.0.5 read-only lookup", () => {
     };
     await expect(f.adapter.lookup({ code: "600000" })).resolves.toEqual({ items: [] });
   });
-  it.each(["2.0.4", "2.0.6", "1.0.5", "unknown"])("denies wrong version %s", async (version) => {
-    const f = fixture();
-    f.f.version.version = version;
-    await expect(f.adapter.lookup({ code: "600000" })).rejects.toMatchObject({
-      code: "FQGATE_INCOMPATIBLE",
-    });
-    expect(f.request).toHaveBeenCalledTimes(1);
-  });
+  it.each(["2.0.4", profileVersion === "2.0.5" ? "2.0.6" : "2.0.5", "2.0.7", "1.0.5", "unknown"])(
+    "denies wrong version %s",
+    async (version) => {
+      const f = fixture();
+      f.f.version.version = version;
+      await expect(f.adapter.lookup({ code: "600000" })).rejects.toMatchObject({
+        code: "FQGATE_INCOMPATIBLE",
+      });
+      expect(f.request).toHaveBeenCalledTimes(1);
+    },
+  );
   it.each([{ sources: [] }, { sources: [{ ...source(), session: { state: "disconnected" } }] }])(
     "requires a connected source %#",
     async ({ sources }) => {
@@ -291,11 +295,11 @@ describe("exact 2.0.5 read-only lookup", () => {
       const f = fixture();
       if (kind === "contract")
         vi.mocked(contract.operationContractFingerprint)
-          .mockReturnValueOnce(V2_LOOKUP_FINGERPRINT)
+          .mockReturnValueOnce(v2OperationProfile(profileVersion).lookupFingerprint)
           .mockReturnValue("b".repeat(64));
       if (kind === "version")
         f.f.mutate = (n) => {
-          if (n === 2) f.f.version.version = "2.0.6";
+          if (n === 2) f.f.version.version = profileVersion === "2.0.5" ? "2.0.6" : "2.0.5";
         };
       if (kind === "identity")
         f.identity.mockResolvedValueOnce("a".repeat(64)).mockResolvedValue("b".repeat(64));

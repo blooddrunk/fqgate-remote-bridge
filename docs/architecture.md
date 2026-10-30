@@ -754,3 +754,13 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+## Exact 2.0.6 operation maintenance — 2026-10-30
+
+The existing lookup and QR/status adapters now select an independent reviewed
+2.0.5 or 2.0.6 operation profile from private installed state. Each pins its own
+artifact, payload and contract; a QR binding cannot cross profiles. This does not
+change v1 lifecycle qualification or wire the offline Resolver into production.
+The 2.0.6 native listener/record and real-account checks remain BLOCKED. See
+[contract review](plans/fqgate206-operation-contract-review.md) and
+[handoff](status/fqgate-2-0-6-compatibility-handoff.md).

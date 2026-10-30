@@ -1,5 +1,6 @@
+import { v2OperationProfile, type V2OperationVersion } from "../src/fqgate/v2/operation-profile.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FqgateV2QrAdapter, V2_QR_FINGERPRINT } from "../src/bridge/qr/v2.js";
+import { FqgateV2QrAdapter } from "../src/bridge/qr/v2.js";
 import { BridgeService } from "../src/bridge/service.js";
 import { FqgateQrAdapter } from "../src/bridge/qr/adapter.js";
 import { QrFlowRegistry } from "../src/bridge/qr/registry.js";
@@ -22,10 +23,11 @@ const source = (n = 1) => ({
   workerState: "ready",
   session: { state: "disconnected" },
 });
-function fixture(instanceNumber?: number) {
+function createFixture(profileVersion: V2OperationVersion, instanceNumber?: number) {
   const f = {
     sources: [source()],
-    version: "2.0.5",
+    version: profileVersion as string,
+    selectedVersion: profileVersion,
     now: 0,
     postStatus: 200,
     begin: {
@@ -44,7 +46,9 @@ function fixture(instanceNumber?: number) {
     onPost: () => {},
     throwRequest: false,
   };
-  vi.spyOn(contracts, "operationContractFingerprint").mockReturnValue(V2_QR_FINGERPRINT);
+  vi.spyOn(contracts, "operationContractFingerprint").mockReturnValue(
+    v2OperationProfile(profileVersion).qrFingerprint,
+  );
   const identity = vi.fn(async () => "a".repeat(64));
   const request = vi.fn(async (url: string, options: HttpRequestOptions) => {
     expect(url.startsWith("http://127.0.0.1:17281/")).toBe(true);
@@ -112,13 +116,14 @@ function fixture(instanceNumber?: number) {
   const adapter = new FqgateV2QrAdapter({
     http: { request },
     identity,
+    version: async () => f.selectedVersion,
     nowMs: () => f.now,
     ...(instanceNumber === undefined ? {} : { instanceNumber }),
   });
   return { f, adapter, request, identity };
 }
 afterEach(() => vi.restoreAllMocks());
-const posts = (f: ReturnType<typeof fixture>) =>
+const posts = (f: ReturnType<typeof createFixture>) =>
   f.request.mock.calls.filter(([, o]) => o.method === "POST");
 async function rejected(p: Promise<unknown>, code = "UPSTREAM_RESPONSE_INVALID") {
   try {
@@ -129,7 +134,8 @@ async function rejected(p: Promise<unknown>, code = "UPSTREAM_RESPONSE_INVALID")
     expect(String(e)).not.toMatch(/private-source|private-account|private exception/);
   }
 }
-describe("exact 2.0.5 QR operation adapter", () => {
+describe.each(["2.0.5", "2.0.6"] as const)("exact %s QR operation adapter", (profileVersion) => {
+  const fixture = (instanceNumber?: number) => createFixture(profileVersion, instanceNumber);
   it("inspects a disconnected source read-only, independently of global v1 qualification", async () => {
     const f = fixture();
     await f.adapter.inspect();
@@ -259,17 +265,29 @@ describe("exact 2.0.5 QR operation adapter", () => {
     f.f.poll = { connected: true };
     await rejected(f.adapter.poll(42));
   });
-  it.each(["2.0.4", "2.0.6", "1.0.5"])("rejects wrong version %s", async (version) => {
-    const f = fixture();
-    f.f.version = version;
-    await rejected(f.adapter.begin(), "FQGATE_INCOMPATIBLE");
-    expect(posts(f)).toHaveLength(0);
-  });
+  it.each(["2.0.4", profileVersion === "2.0.5" ? "2.0.6" : "2.0.5", "2.0.7", "1.0.5"])(
+    "rejects wrong version %s",
+    async (version) => {
+      const f = fixture();
+      f.f.version = version;
+      await rejected(f.adapter.begin(), "FQGATE_INCOMPATIBLE");
+      expect(posts(f)).toHaveLength(0);
+    },
+  );
   it("rejects contract drift", async () => {
     const f = fixture();
     vi.mocked(contracts.operationContractFingerprint).mockReturnValue("b".repeat(64));
     await rejected(f.adapter.begin(), "OPENAPI_CONTRACT_MISSING");
     expect(posts(f)).toHaveLength(0);
+  });
+  it("does not resurrect a flow after operation-profile replacement", async () => {
+    const f = fixture();
+    await f.adapter.begin();
+    f.f.selectedVersion = profileVersion === "2.0.5" ? "2.0.6" : "2.0.5";
+    await rejected(f.adapter.poll(42), "QR_FLOW_REPLACED");
+    f.f.selectedVersion = profileVersion;
+    await rejected(f.adapter.poll(42), "QR_FLOW_REPLACED");
+    expect(posts(f)).toHaveLength(1);
   });
   it("expires locally and never polls an unknown upstream ID", async () => {
     const f = fixture();
@@ -350,15 +368,15 @@ describe("exact 2.0.5 QR operation adapter", () => {
   });
 });
 
-function service(f: ReturnType<typeof fixture>, registry = new QrFlowRegistry()) {
+function service(f: ReturnType<typeof createFixture>, registry = new QrFlowRegistry()) {
   const status = {
     installed: {
-      version: "2.0.5",
+      version: f.f.version,
       compatibility: {
         validated: false,
         supported: false,
         status: "incompatible",
-        version: "2.0.5",
+        version: f.f.version,
         reason: "v1 only",
       },
     },
@@ -382,203 +400,207 @@ function service(f: ReturnType<typeof fixture>, registry = new QrFlowRegistry())
   });
   return { bridge, status, v1 };
 }
-describe("2.0.5 scoped Bridge QR and unchanged authorization", () => {
-  it("rejects completion arriving after the registry TTL", async () => {
-    let now = 0;
-    const f = fixture(),
-      registry = new QrFlowRegistry({ nowMs: () => now }),
-      s = service(f, registry);
-    const a = await s.bridge.beginQr();
-    f.f.onPost = () => {
-      now = 120000;
-    };
-    await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_EXPIRED");
-  });
-  it("allocates a UUID before any upstream begin and fails without mutation", async () => {
-    const f = fixture(),
-      s = service(f, new QrFlowRegistry({ idFactory: () => "invalid" }));
-    await rejected(s.bridge.beginQr(), "BRIDGE_NOT_READY");
-    expect(posts(f)).toHaveLength(0);
-  });
-  it("does not recycle a tombstoned UUID when native flow handles are reused", async () => {
-    const f = fixture(),
-      registry = new QrFlowRegistry({ idFactory: () => "11111111-1111-4111-8111-111111111111" }),
-      s = service(f, registry);
-    const a = await s.bridge.beginQr();
-    registry.terminate(a.sessionId, "replaced");
-    await rejected(s.bridge.beginQr(), "BRIDGE_NOT_READY");
-    await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
-  });
-  it("rejects service-level begin/poll concurrency before lifecycle selection", async () => {
-    const f = fixture(),
-      s = service(f),
-      first = s.bridge.beginQr();
-    await rejected(s.bridge.beginQr(), "QR_FLOW_LIMIT");
-    await rejected(s.bridge.pollQr("11111111-1111-4111-8111-111111111111"), "QR_FLOW_LIMIT");
-    await first;
-    expect(posts(f)).toHaveLength(1);
-  });
-  it("invalidates the prior Bridge session when replacement fails upstream", async () => {
-    const f = fixture(),
-      s = service(f),
-      a = await s.bridge.beginQr();
-    f.f.throwRequest = true;
-    await rejected(s.bridge.beginQr(), "UPSTREAM_UNAVAILABLE");
-    await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
-  });
-  it("advertises independent QR readiness without validating global v2 lifecycle", async () => {
-    const f = fixture(),
-      s = service(f),
-      caps = await s.bridge.capabilities();
-    expect(caps.capabilities.qrLogin).toBe(true);
-    expect(caps.fqgate.compatibility.validated).toBe(false);
-    expect(posts(f)).toHaveLength(0);
-  });
-  it("hides unavailable readiness and leaves ambiguous installations denied", async () => {
-    const f = fixture();
-    f.f.sources.push(source(2));
-    const s = service(f);
-    expect((await s.bridge.capabilities()).capabilities.qrLogin).toBe(false);
-    await rejected(s.bridge.beginQr(), "FQGATE_INCOMPATIBLE");
-  });
-  it("exposes only a Bridge UUID and never source/flow/account identity", async () => {
-    const f = fixture(),
-      s = service(f),
-      begun = await s.bridge.beginQr();
-    expect(begun.sessionId).toMatch(/^[a-f0-9-]{36}$/);
-    expect(JSON.stringify(begun)).not.toMatch(/flow_id|private-source|private-account/);
-    expect((await s.bridge.pollQr(begun.sessionId)).sessionId).toBe(begun.sessionId);
-  });
-  it("keeps prior Bridge UUID replaced when a new flow begins", async () => {
-    const f = fixture(),
-      s = service(f),
-      a = await s.bridge.beginQr();
-    await s.bridge.beginQr();
-    await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
-  });
-  it("prevents v2 flow IDs being polled through v1 after a version switch", async () => {
-    const f = fixture(),
-      s = service(f),
-      a = await s.bridge.beginQr();
-    Object.assign(s.status, {
-      installed: { version: "1.0.5", compatibility: { validated: true } },
-      process: { state: "running" },
-      health: { available: true, validPayload: true },
+describe.each(["2.0.5", "2.0.6"] as const)(
+  "%s scoped Bridge QR and unchanged authorization",
+  (profileVersion) => {
+    const fixture = (instanceNumber?: number) => createFixture(profileVersion, instanceNumber);
+    it("rejects completion arriving after the registry TTL", async () => {
+      let now = 0;
+      const f = fixture(),
+        registry = new QrFlowRegistry({ nowMs: () => now }),
+        s = service(f, registry);
+      const a = await s.bridge.beginQr();
+      f.f.onPost = () => {
+        now = 120000;
+      };
+      await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_EXPIRED");
     });
-    const poll = vi.spyOn(s.v1, "poll");
-    await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
-    expect(poll).not.toHaveBeenCalled();
-  });
-  it.each(["local", "human", "admin"])(
-    "permits existing %s QR begin/poll with the same boundary",
-    async (kind) => {
+    it("allocates a UUID before any upstream begin and fails without mutation", async () => {
+      const f = fixture(),
+        s = service(f, new QrFlowRegistry({ idFactory: () => "invalid" }));
+      await rejected(s.bridge.beginQr(), "BRIDGE_NOT_READY");
+      expect(posts(f)).toHaveLength(0);
+    });
+    it("does not recycle a tombstoned UUID when native flow handles are reused", async () => {
+      const f = fixture(),
+        registry = new QrFlowRegistry({ idFactory: () => "11111111-1111-4111-8111-111111111111" }),
+        s = service(f, registry);
+      const a = await s.bridge.beginQr();
+      registry.terminate(a.sessionId, "replaced");
+      await rejected(s.bridge.beginQr(), "BRIDGE_NOT_READY");
+      await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
+    });
+    it("rejects service-level begin/poll concurrency before lifecycle selection", async () => {
+      const f = fixture(),
+        s = service(f),
+        first = s.bridge.beginQr();
+      await rejected(s.bridge.beginQr(), "QR_FLOW_LIMIT");
+      await rejected(s.bridge.pollQr("11111111-1111-4111-8111-111111111111"), "QR_FLOW_LIMIT");
+      await first;
+      expect(posts(f)).toHaveLength(1);
+    });
+    it("invalidates the prior Bridge session when replacement fails upstream", async () => {
+      const f = fixture(),
+        s = service(f),
+        a = await s.bridge.beginQr();
+      f.f.throwRequest = true;
+      await rejected(s.bridge.beginQr(), "UPSTREAM_UNAVAILABLE");
+      await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
+    });
+    it("advertises independent QR readiness without validating global v2 lifecycle", async () => {
+      const f = fixture(),
+        s = service(f),
+        caps = await s.bridge.capabilities();
+      expect(caps.capabilities.qrLogin).toBe(true);
+      expect(caps.fqgate.compatibility.validated).toBe(false);
+      expect(posts(f)).toHaveLength(0);
+    });
+    it("hides unavailable readiness and leaves ambiguous installations denied", async () => {
+      const f = fixture();
+      f.f.sources.push(source(2));
+      const s = service(f);
+      expect((await s.bridge.capabilities()).capabilities.qrLogin).toBe(false);
+      await rejected(s.bridge.beginQr(), "FQGATE_INCOMPATIBLE");
+    });
+    it("exposes only a Bridge UUID and never source/flow/account identity", async () => {
+      const f = fixture(),
+        s = service(f),
+        begun = await s.bridge.beginQr();
+      expect(begun.sessionId).toMatch(/^[a-f0-9-]{36}$/);
+      expect(JSON.stringify(begun)).not.toMatch(/flow_id|private-source|private-account/);
+      expect((await s.bridge.pollQr(begun.sessionId)).sessionId).toBe(begun.sessionId);
+    });
+    it("keeps prior Bridge UUID replaced when a new flow begins", async () => {
+      const f = fixture(),
+        s = service(f),
+        a = await s.bridge.beginQr();
+      await s.bridge.beginQr();
+      await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
+    });
+    it("prevents v2 flow IDs being polled through v1 after a version switch", async () => {
+      const f = fixture(),
+        s = service(f),
+        a = await s.bridge.beginQr();
+      Object.assign(s.status, {
+        installed: { version: "1.0.5", compatibility: { validated: true } },
+        process: { state: "running" },
+        health: { available: true, validPayload: true },
+      });
+      const poll = vi.spyOn(s.v1, "poll");
+      await rejected(s.bridge.pollQr(a.sessionId), "QR_FLOW_REPLACED");
+      expect(poll).not.toHaveBeenCalled();
+    });
+    it.each(["local", "human", "admin"])(
+      "permits existing %s QR begin/poll with the same boundary",
+      async (kind) => {
+        const f = fixture(),
+          s = service(f);
+        const handler = createBridgeHttpHandler({
+          service: s.bridge,
+          requestContext: {
+            bridgePort: 17282,
+            remoteHostname: "human.example.com",
+            adminHostname: "admin.example.com",
+            adminVerifier: {
+              audience: "admin",
+              verify: async () => ({ kind: "human", subject: "operator", audience: "admin" }),
+            },
+          },
+        });
+        const host = kind === "local" ? "127.0.0.1:17282" : `${kind}.example.com`;
+        const headers = {
+          host,
+          "content-type": "application/json",
+          ...(kind === "local" ? {} : { "cf-access-jwt-assertion": "fixture" }),
+          ...(kind === "admin"
+            ? {
+                origin: "https://admin.example.com",
+                "x-bridge-admin-intent": "fqgate-remote-bridge-admin-v1",
+              }
+            : {}),
+        };
+        const begin = await handler(
+          new Request(`http://${host}/api/v1/session/qr/begin`, {
+            method: "POST",
+            headers,
+            body: "{}",
+          }),
+        );
+        expect(begin.status).toBe(200);
+        const value = await begin.json();
+        const poll = await handler(
+          new Request(`http://${host}/api/v1/session/qr/poll`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ sessionId: value.sessionId }),
+          }),
+        );
+        expect(poll.status).toBe(200);
+        expect(posts(f)).toHaveLength(2);
+      },
+    );
+    it("requires unchanged admin Origin and intent before v2 upstream calls", async () => {
+      const f = fixture(),
+        s = service(f),
+        handler = createBridgeHttpHandler({
+          service: s.bridge,
+          requestContext: {
+            bridgePort: 17282,
+            adminHostname: "admin.example.com",
+            adminVerifier: {
+              audience: "admin",
+              verify: async () => ({ kind: "human", subject: "operator", audience: "admin" }),
+            },
+          },
+        });
+      for (const origin of ["https://evil.example.com", "https://admin.example.com"]) {
+        const response = await handler(
+          new Request("https://admin.example.com/api/v1/session/qr/begin", {
+            method: "POST",
+            headers: { host: "admin.example.com", "cf-access-jwt-assertion": "fixture", origin },
+            body: "{}",
+          }),
+        );
+        expect(response.status).toBe(403);
+      }
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.identity).not.toHaveBeenCalled();
+    });
+    it("denies machines and unknown/forwarded Hosts before QR readiness or upstream requests", async () => {
       const f = fixture(),
         s = service(f);
       const handler = createBridgeHttpHandler({
         service: s.bridge,
         requestContext: {
           bridgePort: 17282,
-          remoteHostname: "human.example.com",
-          adminHostname: "admin.example.com",
-          adminVerifier: {
-            audience: "admin",
-            verify: async () => ({ kind: "human", subject: "operator", audience: "admin" }),
+          machineHostname: "machine.example.com",
+          machineVerifier: {
+            audience: "machine",
+            verify: async () => ({ kind: "machine", subject: "machine", audience: "machine" }),
           },
         },
       });
-      const host = kind === "local" ? "127.0.0.1:17282" : `${kind}.example.com`;
-      const headers = {
-        host,
-        "content-type": "application/json",
-        ...(kind === "local" ? {} : { "cf-access-jwt-assertion": "fixture" }),
-        ...(kind === "admin"
-          ? {
-              origin: "https://admin.example.com",
-              "x-bridge-admin-intent": "fqgate-remote-bridge-admin-v1",
-            }
-          : {}),
-      };
-      const begin = await handler(
-        new Request(`http://${host}/api/v1/session/qr/begin`, {
-          method: "POST",
-          headers,
-          body: "{}",
-        }),
-      );
-      expect(begin.status).toBe(200);
-      const value = await begin.json();
-      const poll = await handler(
-        new Request(`http://${host}/api/v1/session/qr/poll`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ sessionId: value.sessionId }),
-        }),
-      );
-      expect(poll.status).toBe(200);
-      expect(posts(f)).toHaveLength(2);
-    },
-  );
-  it("requires unchanged admin Origin and intent before v2 upstream calls", async () => {
-    const f = fixture(),
-      s = service(f),
-      handler = createBridgeHttpHandler({
-        service: s.bridge,
-        requestContext: {
-          bridgePort: 17282,
-          adminHostname: "admin.example.com",
-          adminVerifier: {
-            audience: "admin",
-            verify: async () => ({ kind: "human", subject: "operator", audience: "admin" }),
-          },
-        },
-      });
-    for (const origin of ["https://evil.example.com", "https://admin.example.com"]) {
-      const response = await handler(
-        new Request("https://admin.example.com/api/v1/session/qr/begin", {
-          method: "POST",
-          headers: { host: "admin.example.com", "cf-access-jwt-assertion": "fixture", origin },
-          body: "{}",
-        }),
-      );
-      expect(response.status).toBe(403);
-    }
-    expect(f.request).not.toHaveBeenCalled();
-    expect(f.identity).not.toHaveBeenCalled();
-  });
-  it("denies machines and unknown/forwarded Hosts before QR readiness or upstream requests", async () => {
-    const f = fixture(),
-      s = service(f);
-    const handler = createBridgeHttpHandler({
-      service: s.bridge,
-      requestContext: {
-        bridgePort: 17282,
-        machineHostname: "machine.example.com",
-        machineVerifier: {
-          audience: "machine",
-          verify: async () => ({ kind: "machine", subject: "machine", audience: "machine" }),
-        },
-      },
-    });
-    for (const path of ["begin", "poll"]) {
-      for (const host of ["machine.example.com", "unknown.example.com"]) {
-        const res = await handler(
-          new Request(`http://${host}/api/v1/session/qr/${path}`, {
-            method: "POST",
-            headers: {
-              host,
-              "x-forwarded-host": "127.0.0.1:17282",
-              "cf-access-jwt-assertion": "fixture",
-            },
-            body: JSON.stringify({ sessionId: "11111111-1111-4111-8111-111111111111" }),
-          }),
-        );
-        expect([403, 421]).toContain(res.status);
+      for (const path of ["begin", "poll"]) {
+        for (const host of ["machine.example.com", "unknown.example.com"]) {
+          const res = await handler(
+            new Request(`http://${host}/api/v1/session/qr/${path}`, {
+              method: "POST",
+              headers: {
+                host,
+                "x-forwarded-host": "127.0.0.1:17282",
+                "cf-access-jwt-assertion": "fixture",
+              },
+              body: JSON.stringify({ sessionId: "11111111-1111-4111-8111-111111111111" }),
+            }),
+          );
+          expect([403, 421]).toContain(res.status);
+        }
       }
-    }
-    expect(f.request).not.toHaveBeenCalled();
-    expect(f.identity).not.toHaveBeenCalled();
-  });
-});
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.identity).not.toHaveBeenCalled();
+    });
+  },
+);
 describe("operator-only source configuration", () => {
   it("validates the private bounded pin without changing global compatibility", () => {
     const c = parseConfig({ qrV2: { instanceNumber: 2 } });

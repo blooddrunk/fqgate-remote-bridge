@@ -728,3 +728,13 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+## Exact 2.0.6 selected-contract review — 2026-10-30
+
+The new runtime search, Source/account and authentication contracts were reviewed
+against the existing defensive parsers, supplemented by exact installed static
+client slices. Separate operation fingerprints preserve the original 2.0.5 pins.
+No complete prior runtime document was retained; do not describe the changed
+fingerprints as a proven documentation-only diff. The [review](plans/fqgate206-operation-contract-review.md)
+records field semantics, errors, scope and hashes; actual native identity/login
+acceptance remains separate and blocked.

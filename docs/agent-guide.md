@@ -372,3 +372,13 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+## Current exact 2.0.6 compatibility handoff — 2026-10-30
+
+Read [handoff](status/fqgate-2-0-6-compatibility-handoff.md) before another runtime
+action. Engineering and an isolated build are ready; new native gates remain
+blocked. Use the dedicated GET-only fqgate206-preflight.mjs and prepared
+05-check-compatibility.cmd. Do not run the old 2.0.5 Live harness or lifecycle
+status to remove stale records. Only trusted fresh listener/creation evidence
+can precede controlled record maintenance and a reviewed Bridge switch; real QR
+and another-account actions retain their separate authorization boundary.

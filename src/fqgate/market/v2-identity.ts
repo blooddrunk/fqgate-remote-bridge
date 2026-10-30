@@ -7,14 +7,16 @@ import { readFqgateState } from "../install/state.js";
 import type { ProcessRunner } from "../process/types.js";
 import { fingerprintJson } from "../openapi/catalog.js";
 import { payloadTreeHash } from "../v2/directory-transaction.js";
-import { V2_LOOKUP_TREE_HASH, V2_LOOKUP_VERSION } from "./v2.js";
+import { v2OperationProfile, type V2OperationVersion } from "../v2/operation-profile.js";
 
 /** Read-only identity gate. Never adopts, starts/stops, clears records or changes state. */
 export async function verifyV2LookupIdentity(
   layout: FqgateLayout,
   runner: ProcessRunner,
+  version: V2OperationVersion = "2.0.5",
 ): Promise<string> {
   try {
+    const profile = v2OperationProfile(version);
     if (
       process.platform !== "win32" ||
       (await pathExists(layout.lockFile)) ||
@@ -23,16 +25,18 @@ export async function verifyV2LookupIdentity(
       throw new Error();
     const state = await readFqgateState(layout);
     if (
-      state.active?.version !== V2_LOOKUP_VERSION ||
-      state.active.size !== 53_590_016 ||
-      state.active.sha256 !== "d0a104f6d25b98b971999a585080ccbe0c9bc9470ca86a602d937f6d23816847"
+      state.active?.version !== profile.version ||
+      state.active.size !== profile.executableBytes ||
+      state.active.sha256 !== profile.executableSha256
     )
       throw new Error();
     const stat = await lstat(layout.processFile);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error();
-    const record = JSON.parse(await readFile(layout.processFile, "utf8")) as {
+    const recordBytes = await readFile(layout.processFile);
+    const record = JSON.parse(recordBytes.toString("utf8")) as {
       pid?: unknown;
       executablePath?: unknown;
+      startedAt?: unknown;
     };
     if (
       !Number.isSafeInteger(record.pid) ||
@@ -41,7 +45,7 @@ export async function verifyV2LookupIdentity(
       normalize(record.executablePath) !== normalize(layout.currentExecutable)
     )
       throw new Error();
-    if ((await payloadTreeHash(layout.currentDirectory)) !== V2_LOOKUP_TREE_HASH) throw new Error();
+    if ((await payloadTreeHash(layout.currentDirectory)) !== profile.treeSha256) throw new Error();
     const result = await runner.run(
       "powershell.exe",
       [
@@ -66,13 +70,23 @@ export async function verifyV2LookupIdentity(
       !Number.isFinite(Date.parse(native.created))
     )
       throw new Error();
+    // New manual 2.0.6 records contain native creation, not launcher wall-clock time.
+    if (
+      profile.version === "2.0.6" &&
+      (typeof record.startedAt !== "string" ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(record.startedAt) ||
+        record.startedAt !== native.created ||
+        !recordBytes.equals(await readFile(layout.processFile)) ||
+        JSON.stringify(await readFqgateState(layout)) !== JSON.stringify(state))
+    )
+      throw new Error();
     if ((await pathExists(layout.lockFile)) || (await pathExists(layout.transactionFile)))
       throw new Error();
     return fingerprintJson({
       pid: native.pid,
       path: normalize(native.path),
       created: native.created,
-      tree: V2_LOOKUP_TREE_HASH,
+      tree: profile.treeSha256,
     });
   } catch {
     throw new BridgeError(

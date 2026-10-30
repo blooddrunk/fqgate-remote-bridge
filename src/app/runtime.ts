@@ -25,6 +25,7 @@ import { legacyLookupQualificationEvidence } from "../fqgate/market/compatibilit
 import { FqgateV2InstrumentLookup } from "../fqgate/market/v2.js";
 import { verifyV2LookupIdentity } from "../fqgate/market/v2-identity.js";
 import { readFqgateState } from "../fqgate/install/state.js";
+import { v2OperationProfile } from "../fqgate/v2/operation-profile.js";
 
 export interface ApplicationServices {
   readonly lifecycle: FqgateLifecycleManager;
@@ -79,7 +80,9 @@ export function createApplicationServices(config: AppConfig): ApplicationService
     selectV2: async () => (await readFqgateState(layout)).active?.version.startsWith("2.") === true,
     v2: new FqgateV2InstrumentLookup({
       http,
-      identity: () => verifyV2LookupIdentity(layout, runner),
+      version: async () =>
+        v2OperationProfile((await readFqgateState(layout)).active?.version).version,
+      identity: (version) => verifyV2LookupIdentity(layout, runner, version),
     }),
     runtime: async () => {
       const status = await lifecycle.status();

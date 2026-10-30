@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { BridgeError, ERROR_CODES } from "../../shared/errors.js";
+import { v2OperationProfile, type V2OperationVersion } from "../v2/operation-profile.js";
 export const QR_CENSUS_CONTRACTS = [
   ["/v2/system/version", "get"],
   ["/v2/system/health", "get"],
@@ -21,15 +22,20 @@ export const V2_QR_LOCAL_API_ASSET = {
   sha256: "018d033fbbbcec18beca176edea3aa8fc8cdbb272292bcac4068ee3add4ef55a",
 } as const;
 /** Verifies static bundled client bytes only. Never executes the PE or saves embedded content. */
-export async function verifyInstalledQrClient(executable: string) {
+export async function verifyInstalledQrClient(
+  executable: string,
+  version: V2OperationVersion = "2.0.5",
+) {
   try {
+    const profile = v2OperationProfile(version);
     const before = await lstat(executable);
-    if (!before.isFile() || before.isSymbolicLink() || before.size !== 53590016) throw Error();
+    if (!before.isFile() || before.isSymbolicLink() || before.size !== profile.executableBytes)
+      throw Error();
     const bytes = await readFile(executable),
       hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
     const exe = hash(bytes);
-    if (exe !== "d0a104f6d25b98b971999a585080ccbe0c9bc9470ca86a602d937f6d23816847") throw Error();
-    for (const asset of [V2_QR_UI_ASSET, V2_QR_LOCAL_API_ASSET]) {
+    if (exe !== profile.executableSha256) throw Error();
+    for (const asset of [profile.qrClient, profile.localApiClient]) {
       if (hash(bytes.subarray(asset.offset, asset.offset + asset.bytes)) !== asset.sha256)
         throw Error();
     }
@@ -45,8 +51,8 @@ export async function verifyInstalledQrClient(executable: string) {
     return {
       evidenceKind: "EXACT_INSTALLED_STATIC_CLIENT" as const,
       executableSha256: exe,
-      sourceClientSha256: V2_QR_UI_ASSET.sha256,
-      localApiClientSha256: V2_QR_LOCAL_API_ASSET.sha256,
+      sourceClientSha256: profile.qrClient.sha256,
+      localApiClientSha256: profile.localApiClient.sha256,
       liveWireVerified: false as const,
     };
   } catch {

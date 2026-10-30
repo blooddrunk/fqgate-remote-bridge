@@ -887,3 +887,13 @@ No process/service launch, deployment/repair or native account action is authori
 [Task](tasks/fqgate-2-0-5-mp5-readiness-triage.md),
 [repeat / operator decision sheet](operations/windows-fqgate205-mp5.md),
 [engineering and host evidence](status/fqgate-2-0-5-mp5-readiness-handoff.md).
+
+## Exact 2.0.6 compatibility maintenance — 2026-10-30
+
+User-authorized existing single-source lookup/QR compatibility is implemented
+with version-specific artifact/contract pins and old-version regressions. Native
+listener, stale process record and real account acceptance remain BLOCKED; no
+production Bridge replacement or real QR was performed. Follow the
+[handoff](status/fqgate-2-0-6-compatibility-handoff.md) and
+[Chinese steps](operations/windows-fqgate206-compatibility.md). This does not close
+MP-5 native acceptance or qualify multi-account isolation.

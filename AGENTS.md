@@ -1,5 +1,10 @@
 # AGENTS.md
 
+Current 2026-10-30 user authorization: exact 2.0.6 Bridge compatibility under
+`docs/tasks/fqgate-2-0-6-compatibility.md` supersedes the historical MP-5 no-code
+boundary for this existing single-source adapter. Preserve old versions, private
+state and operation permissions. Real QR/account mutation is not authorized.
+
 2026-10-30 user-authorized existing single-account host recovery is separately
 bounded by `docs/tasks/fqgate205-host-recovery-20261030.md`. The user explicitly
 permits starting FQGate and subsequently explicitly authorizes permanent upgrade

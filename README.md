@@ -1,5 +1,11 @@
 # FQGate Remote Bridge
 
+2026-10-30 exact 2.0.6 maintenance: version-scoped lookup/QR adapters and an
+isolated candidate build are implemented; native listener/record and real login
+acceptance remain blocked. See the [contract review](docs/plans/fqgate206-operation-contract-review.md),
+[handoff](docs/status/fqgate-2-0-6-compatibility-handoff.md) and
+[Chinese operator steps](docs/operations/windows-fqgate206-compatibility.md).
+
 FQGate Remote Bridge 是一个运行在 Windows 机器上的本地优先桥接层。它把
 FQGate 保持在本机 IPv4 loopback，通过独立的 Bridge 提供 Dashboard、生命周期管理、
 登录/会话和有限的只读能力；需要远程访问时，再由 Cloudflare Access 和 Cloudflare
