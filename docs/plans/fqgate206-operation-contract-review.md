@@ -48,7 +48,7 @@ the flow even if native flow numbers happen to coincide. New 2.0.6 process recor
 must match native UTC creation to all seven fractional digits, remain byte-stable
 and retain identical installed state through the identity check.
 
-## Separate native blockers
+## Initial native blockers (historical)
 
 The runtime record from the previous launch is stale after the process stopped.
 It is retained unchanged. Windows CIM and independent GetExtendedTcpTable both
@@ -60,3 +60,19 @@ Real lookup requires a trusted native identity and a connected account. Real QR,
 remote service-token acceptance, account epoch and multi-account isolation remain
 separate from static/client/fixture evidence. Global lifecycle compatibility and
 all financial endpoints remain unchanged.
+
+## Subsequent native and selected-session continuation
+
+The administrator reproduced the CIM limitation. The reviewed alternate
+[Windows native LISTENER-only authority](windows-listener-authority-20261030.md)
+now verifies both address families and stable owner creation. The stale record
+was privately retained before exclusive creation of the exact already-started
+2.0.6 record; installed state was unchanged. The user explicitly confirmed
+continuing the connected existing instance 3; only qrV2.instanceNumber changed
+from 1 to 3, with all other config fields retained and the original backed up.
+
+Exact 2.0.6 status now derives health/session from that verified selected Source,
+not the legacy default alias. HTTP service ready and connected account do not
+prove provider network/query readiness: networkReady and unknown L2/subscription
+fields remain null. Global lifecycle qualification remains separate. Old 2.0.5
+and v1 status semantics are preserved. No authentication command is involved.

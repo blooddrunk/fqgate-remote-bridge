@@ -455,6 +455,26 @@ describe.each(["2.0.5", "2.0.6"] as const)(
       expect(caps.fqgate.compatibility.validated).toBe(false);
       expect(posts(f)).toHaveLength(0);
     });
+    it("keeps exact 2.0.6 health/session on the selected Source without inferring market readiness", async () => {
+      const f = fixture();
+      f.f.sources[0]!.session.state = "connected";
+      const s = service(f),
+        result = await s.bridge.status();
+      expect(result.session.state).toBe("connected");
+      expect(result.fqgate.compatibility.validated).toBe(false);
+      if (profileVersion === "2.0.6") {
+        expect(result.fqgate.health).toMatchObject({
+          available: true,
+          validPayload: true,
+          connected: true,
+          session: "connected",
+          networkReady: null,
+        });
+      } else {
+        expect(result.fqgate.health.available).toBe(false);
+      }
+      expect(posts(f)).toHaveLength(0);
+    });
     it("hides unavailable readiness and leaves ambiguous installations denied", async () => {
       const f = fixture();
       f.f.sources.push(source(2));

@@ -23,3 +23,10 @@ login, process identity and real provider checks independently from fixture PASS
 Acceptance: version-scoped schema review, negative/race/old-version and four-context
 regressions, typecheck/lint/build, import audit, Windows native identity/read-only
 preflight, and an understandable Chinese manual procedure for remaining steps.
+
+Follow-up: the operator's elevated check reproduced the state anomaly. Native
+LISTENER-only table authority and fixed-process record refresh are reviewed in
+`docs/plans/windows-listener-authority-20261030.md`. The operator then explicitly
+confirmed continuing instance 3. Back up configuration and change only the private
+QR target from 1 to 3; do not reauthenticate or switch accounts. Selected 2.0.6
+health/session must agree without inferring network availability from login.

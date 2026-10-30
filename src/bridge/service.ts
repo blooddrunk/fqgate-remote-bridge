@@ -118,7 +118,33 @@ export class BridgeService {
     if (status.installed?.version?.startsWith("2.")) {
       try {
         const observation = await this.requireV2Qr().inspect();
-        return { ...response, session: { state: observation.source.session, loginMethod: null } };
+        const session = { state: observation.source.session, loginMethod: null };
+        if (status.installed.version === "2.0.6") {
+          // The legacy alias can describe another Source. Use the verified selected
+          // v2 observation without claiming provider network/query availability.
+          return {
+            ...response,
+            fqgate: {
+              ...response.fqgate,
+              health: {
+                available: true,
+                validPayload: true,
+                httpStatus: 200,
+                networkReady: null,
+                connected: observation.source.connected,
+                session: observation.source.session,
+                status: "ready",
+                loginMethod: null,
+                level2Permission: null,
+                reason: null,
+                activeSubscriptions: null,
+              },
+            },
+            session,
+            lastCheckedAt: this.now(),
+          };
+        }
+        return { ...response, session };
       } catch {
         return { ...response, session: { state: "unknown", loginMethod: null } };
       }
