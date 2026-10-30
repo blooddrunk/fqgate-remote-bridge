@@ -24,6 +24,7 @@ const { loadConfig } = await load("config/config.js");
 const { createFqgateLayout } = await load("fqgate/install/layout.js");
 const { FetchHttpTransport } = await load("fqgate/release/http.js");
 const { ChildProcessRunner } = await load("fqgate/process/runner.js");
+const { readWindowsFqgateListener } = await load("fqgate/process/windows-listener.js");
 const { verifyV2LookupIdentity } = await load("fqgate/market/v2-identity.js");
 const { verifyV2QrIdentity } = await load("bridge/qr/v2-identity.js");
 const { verifyInstalledQrClient, QR_CENSUS_CONTRACTS } = await load(
@@ -131,23 +132,7 @@ await check("PROCESS_RECORD", async () => {
   )
     throw Object.assign(Error(), { code: "RECORD_IDENTITY_MISMATCH" });
 });
-await check("LISTENER_17281", async () => {
-  const r = await runner.run(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "$ErrorActionPreference='Stop';$l=@(Get-NetTCPConnection -LocalPort 17281);[pscustomobject]@{total=$l.Count;listenersTotal=@($l|Where-Object {$_.CimInstanceProperties['State'].Value -eq 2}).Count;strictListen=@($l|Where-Object {$_.CimInstanceProperties['State'].Value -eq 2 -and $_.LocalAddress -eq '127.0.0.1'}).Count;unknown=@($l|Where-Object {$_.CimInstanceProperties['State'].Value -eq 0}).Count}|ConvertTo-Json -Compress",
-    ],
-    { timeoutMs: 5000, maxOutputBytes: 4096 },
-  );
-  if (r.exitCode !== 0 || r.timedOut || r.truncated) throw Error();
-  const l = JSON.parse(r.stdout);
-  if (l.unknown > 0) throw Object.assign(Error(), { code: "LISTENER_STATE_UNKNOWN" });
-  if (l.strictListen !== 1 || l.listenersTotal !== 1)
-    throw Object.assign(Error(), { code: "LISTENER_NOT_EXCLUSIVE_LOOPBACK" });
-});
+await check("LISTENER_17281", () => readWindowsFqgateListener(runner));
 await check("LOOKUP_PROCESS_LISTENER", () => verifyV2LookupIdentity(layout, runner, "2.0.6"));
 await check("QR_PROCESS_PROFILE", () => verifyV2QrIdentity(layout, runner, "2.0.6"));
 const version = async () => "2.0.6";

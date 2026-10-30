@@ -8,6 +8,7 @@ import type { ProcessRunner } from "../process/types.js";
 import { fingerprintJson } from "../openapi/catalog.js";
 import { payloadTreeHash } from "../v2/directory-transaction.js";
 import { v2OperationProfile, type V2OperationVersion } from "../v2/operation-profile.js";
+import { readWindowsFqgateListener } from "../process/windows-listener.js";
 
 /** Read-only identity gate. Never adopts, starts/stops, clears records or changes state. */
 export async function verifyV2LookupIdentity(
@@ -46,18 +47,25 @@ export async function verifyV2LookupIdentity(
     )
       throw new Error();
     if ((await payloadTreeHash(layout.currentDirectory)) !== profile.treeSha256) throw new Error();
-    const result = await runner.run(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$ErrorActionPreference='Stop'; $l=@(Get-NetTCPConnection -State Listen -LocalPort 17281); if ($l.Count -ne 1 -or $l[0].LocalAddress -ne '127.0.0.1') {exit 4}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$l[0].OwningProcess); if ($null -eq $p -or -not $p.ExecutablePath -or -not $p.CreationDate) {exit 5}; [pscustomobject]@{pid=[int]$p.ProcessId; path=$p.ExecutablePath; created=$p.CreationDate.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress",
-      ],
-      { timeoutMs: 5000, maxOutputBytes: 4096 },
-    );
-    if (result.exitCode !== 0 || result.timedOut || result.truncated) throw new Error();
-    const native = JSON.parse(result.stdout) as {
+    const result =
+      profile.version === "2.0.6"
+        ? undefined
+        : await runner.run(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "$ErrorActionPreference='Stop'; $l=@(Get-NetTCPConnection -State Listen -LocalPort 17281); if ($l.Count -ne 1 -or $l[0].LocalAddress -ne '127.0.0.1') {exit 4}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$l[0].OwningProcess); if ($null -eq $p -or -not $p.ExecutablePath -or -not $p.CreationDate) {exit 5}; [pscustomobject]@{pid=[int]$p.ProcessId; path=$p.ExecutablePath; created=$p.CreationDate.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress",
+            ],
+            { timeoutMs: 5000, maxOutputBytes: 4096 },
+          );
+    if (result && (result.exitCode !== 0 || result.timedOut || result.truncated)) throw new Error();
+    const native = (
+      profile.version === "2.0.6"
+        ? await readWindowsFqgateListener(runner)
+        : JSON.parse(result!.stdout)
+    ) as {
       pid?: unknown;
       path?: unknown;
       created?: unknown;

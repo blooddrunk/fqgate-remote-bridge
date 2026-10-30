@@ -45,7 +45,16 @@ async function fixture() {
     await mutate();
     return {
       exitCode: 0,
-      stdout: JSON.stringify(native),
+      stdout: JSON.stringify({
+        provider: "TCP_TABLE_OWNER_PID_LISTENER",
+        families: [2, 23],
+        listeners: [{ family: 2, port: 17281, address: "127.0.0.1", rawState: 0, pid: native.pid }],
+        listenersAfter: [
+          { family: 2, port: 17281, address: "127.0.0.1", rawState: 0, pid: native.pid },
+        ],
+        owner: native,
+        ownerAfter: native,
+      }),
       stderr: "",
       timedOut: false,
       truncated: false,
